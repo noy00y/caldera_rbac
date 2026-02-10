@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+from urllib import request
 import uuid
 import base64
 
@@ -27,6 +28,24 @@ class RestApi(BaseWorld):
         self.rest_svc = services.get('rest_svc')
         asyncio.get_event_loop().create_task(CampaignPack(services).enable())
         asyncio.get_event_loop().create_task(AdvancedPack(services).enable())
+
+    async def _check_write_permission(self, request):
+        """Check if the user has write permissions."""
+        permissions = await self.auth_svc.get_permissions(request)
+        has_write = any(p in [self.Access.RED, self.Access.BLUE, self.Access.READ_WRITE] 
+                       for p in permissions)
+        if not has_write:
+            raise web.HTTPForbidden(reason="Write permission required for this operation")
+        return True
+
+    async def _check_read_permission(self, request):
+        """Check if the user has read permissions."""
+        permissions = await self.auth_svc.get_permissions(request)
+        has_read = any(p in [self.Access.RED, self.Access.BLUE, self.Access.READ_WRITE, 
+                            self.Access.READ_ONLY] for p in permissions)
+        if not has_read:
+            raise web.HTTPForbidden(reason="Read permission required for this operation")
+        return True
 
     async def enable(self):
         self.app_svc.application.router.add_static('/assets', 'plugins/magma/dist/assets/', append_version=True)
@@ -63,6 +82,30 @@ class RestApi(BaseWorld):
             access = dict(access=tuple(await self.auth_svc.get_permissions(request)))
             data = dict(await request.json())
             index = data.pop('index')
+            
+            # Define write-only operations
+            write_operations = {
+                'DELETE': ['agents', 'operations', 'abilities', 'adversaries'],
+                'PUT': ['adversaries', 'abilities', 'sources', 'objectives', 'planners', 
+                    'agents', 'chain', 'operations', 'schedule', 'link', 'manual_command'],
+                'POST': ['configuration', 'operation', 'task', 'manual_command']  # ADD THIS
+            }
+
+            read_operations = {
+                'GET': [],
+                'POST': ['operation_report', 'result', 'contact', 'link', 
+                        'agent_configuration', 'exfil_files']
+            }
+            
+            # Check permissions for write operations
+            if request.method in write_operations:
+                if index in write_operations[request.method]:
+                    await self._check_write_permission(request)
+            
+            # Check permissions for read operations
+            if request.method in read_operations and index in read_operations[request.method]:
+                await self._check_read_permission(request)
+            
             options = dict(
                 DELETE=dict(
                     agents=lambda d: self.rest_svc.delete_agent(d),
@@ -96,11 +139,14 @@ class RestApi(BaseWorld):
                 )
             )
             if index not in options[request.method]:
+                await self._check_read_permission(request)
                 search = {**data, **access}
                 return web.json_response(await self.rest_svc.display_objects(index, search))
             return web.json_response(await options[request.method][index](data))
         except ma.ValidationError as e:
             raise web.HTTPBadRequest(content_type='application/json', text=json.dumps(e.messages))
+        except web.HTTPException:
+            raise
         except Exception as e:
             self.log.error(repr(e), exc_info=True)
 

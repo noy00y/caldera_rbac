@@ -55,8 +55,25 @@ requirements:
     type: python_module
     version: 3.9.0
 users:
-  blue:
-    blue: admin
   red:
     admin: admin
     red: admin
+  red_read_only:
+    analyst: analyst
+  red_read_write:
+    operator: operator
+  blue:
+    blue: admin
+  blue_read_only:
+    viewer: viewer
+  blue_read_write:
+    analyst: analyst
+
+# Key mapping:
+
+# red group → default group, maps to RED access
+# red_read_only group → READ_ONLY role
+# red_read_write group → READ_WRITE role
+# blue group → default group, maps to BLUE access
+# blue_read_only group → READ_ONLY role
+# blue_read_write group → READ_WRITE role

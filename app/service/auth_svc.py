@@ -25,6 +25,13 @@ CONFIG_API_KEY_RED = 'api_key_red'
 CONFIG_API_KEY_BLUE = 'api_key_blue'
 CONFIG_AUTH_LOGIN_HANDLER = 'auth.login.handler.module'
 
+# Role-based permission mapping
+ROLE_PERMISSION_MAP = {
+    'READ_ONLY': ('READ_ONLY',),
+    'READ_WRITE': ('READ_WRITE',),
+    'ADMIN': ('RED', 'BLUE', 'READ_WRITE'),  # Full access
+}
+
 
 def for_all_public_methods(decorator):
     """class decorator -- adds decorator to all public methods"""
@@ -81,7 +88,27 @@ class AuthService(AuthServiceInterface, BaseService):
         setup_security(app, policy, DictionaryAuthorizationPolicy(self.user_map))
 
     async def create_user(self, username, password, group):
-        self.user_map[username] = self.User(username, password, (group, 'app'), )
+        """Create a user with role extracted from group name.
+        
+        Group naming: 'group_role' or just 'group'
+        Examples: 'red_read_only', 'red_read_write', 'red', 'blue'
+        """
+        # Extract role from group if it exists
+        role = None
+        if '_' in group:
+            parts = group.split('_', 1)
+            base_group = parts[0]
+            role = parts[1].upper()  # e.g., 'read_only' or 'read_write'
+        else:
+            base_group = group
+        
+        if role and role in self.ROLE_PERMISSION_MAP:
+            permissions = self.ROLE_PERMISSION_MAP[role]
+            permissions = (base_group,) + permissions + ('app',)
+        else:
+            permissions = (base_group, 'app')
+        
+        self.user_map[username] = self.User(username, password, permissions)
 
     @staticmethod
     async def logout_user(request):
@@ -169,12 +196,19 @@ class AuthService(AuthServiceInterface, BaseService):
         identity_policy = request.config_dict.get('aiohttp_security_identity_policy')
         identity = await identity_policy.identify(request)
         if identity in self.user_map:
-            return [self.Access[p.upper()] for p in self.user_map[identity].permissions]
+            permissions = []
+            for p in self.user_map[identity].permissions:
+                try:
+                    permissions.append(self.Access[p.upper()])
+                except KeyError:
+                    # Handle permissions that don't map to Access enum
+                    pass
+            return permissions
         elif request.headers.get(HEADER_API_KEY) == self.get_config(CONFIG_API_KEY_RED):
-            return self.Access.RED, self.Access.APP
+            return [self.Access.RED, self.Access.APP]
         elif request.headers.get(HEADER_API_KEY) == self.get_config(CONFIG_API_KEY_BLUE):
-            return self.Access.BLUE, self.Access.APP
-        return ()
+            return [self.Access.BLUE, self.Access.APP]
+        return []
 
     async def is_request_authenticated(self, request):
         if self.request_has_valid_api_key(request):

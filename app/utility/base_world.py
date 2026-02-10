@@ -157,10 +157,9 @@ class BaseWorld:
         RED = 1
         BLUE = 2
         HIDDEN = 3
-
-    class Privileges(Enum):
-        User = 0
-        Elevated = 1
+        # New granular permissions
+        READ_ONLY = 10
+        READ_WRITE = 11
 
 
 class AccessSchema(ma.Schema):
